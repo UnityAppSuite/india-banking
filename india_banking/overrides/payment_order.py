@@ -240,6 +240,38 @@ class CustomPaymentOrder(PaymentOrder):
 					status,
 				)
 
+		if self.payment_order_type == "Journal Entry":
+			self.update_journal_entry_link(cancel)
+
+	def update_journal_entry_link(self, cancel=False):
+		# Journal Entry.payment_order is what lets the Journal Entry and this order
+		# show each other under Connections. Nothing else writes it.
+		journal_entries = {
+			d.reference_name
+			for d in self.references
+			if d.reference_doctype == "Journal Entry" and d.reference_name
+		}
+
+		for journal_entry in journal_entries:
+			if cancel:
+				# Another order may have taken the link since; only clear our own.
+				if (
+					frappe.db.get_value("Journal Entry", journal_entry, "payment_order")
+					!= self.name
+				):
+					continue
+				value = None
+			else:
+				value = self.name
+
+			frappe.db.set_value(
+				"Journal Entry",
+				journal_entry,
+				"payment_order",
+				value,
+				update_modified=False,
+			)
+
 
 @frappe.whitelist()
 def get_party_summary(
