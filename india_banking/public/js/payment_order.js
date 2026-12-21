@@ -1,5 +1,11 @@
 frappe.ui.form.on("Payment Order", {
 	onload(frm) {
+		// A submitted Journal Entry now points back here through its
+		// payment_order field. Without this, Cancel All tries to cancel that
+		// Journal Entry first and Frappe refuses because it is linked to this
+		// order. Cancelling the order clears the link itself.
+		frm.ignore_doctypes_on_cancel_all = ["Journal Entry"];
+
 		// Set summary based on party or voucher
 		if (frm.doc.docstatus == 0) {
 			frappe.db
