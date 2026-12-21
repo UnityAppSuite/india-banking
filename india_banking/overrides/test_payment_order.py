@@ -111,6 +111,65 @@ class TestJournalEntryLink(FrappeTestCase):
 		self.assertFalse(self._link(mine))
 		self.assertEqual(self._link(taken), "PMO-OTHER")
 
+	def test_cancel_leaves_a_link_another_order_takes_just_before_the_write(self):
+		journal_entry = self._journal_entry()
+		CustomPaymentOrder.update_journal_entry_link(
+			_order("PMO-G", ("Journal Entry", journal_entry))
+		)
+		real_set_value = frappe.db.set_value
+
+		def another_order_submits_first(doctype, name, *args, **kwargs):
+			# PMO-H lands after PMO-G has decided to clear, before its write runs.
+			frappe.db.sql(
+				"update `tabJournal Entry` set payment_order = %s where name = %s",
+				("PMO-H", journal_entry),
+			)
+			return real_set_value(doctype, name, *args, **kwargs)
+
+		with mock.patch.object(
+			frappe.db, "set_value", side_effect=another_order_submits_first
+		):
+			CustomPaymentOrder.update_journal_entry_link(
+				_order("PMO-G", ("Journal Entry", journal_entry)), cancel=True
+			)
+
+		self.assertEqual(self._link(journal_entry), "PMO-H")
+
+	def test_submit_and_cancel_through_the_status_update_set_and_clear_the_link(self):
+		journal_entry = self._journal_entry()
+		row = frappe.db.get_value(
+			"Journal Entry Account", {"parent": journal_entry}, "name"
+		)
+		order = frappe._dict(
+			name="PMO-I",
+			payment_order_type="Journal Entry",
+			references=[
+				frappe._dict(
+					reference_doctype="Journal Entry",
+					reference_name=journal_entry,
+					journal_entry_account=row,
+				)
+			],
+		)
+		order.db_set = mock.Mock()
+		order.update_journal_entry_link = lambda cancel=False: (
+			CustomPaymentOrder.update_journal_entry_link(order, cancel)
+		)
+
+		CustomPaymentOrder.update_payment_status(order)
+		self.assertEqual(self._link(journal_entry), "PMO-I")
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry Account", row, "payment_status"),
+			"Payment Ordered",
+		)
+
+		CustomPaymentOrder.update_payment_status(order, cancel=True)
+		self.assertFalse(self._link(journal_entry))
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry Account", row, "payment_status"),
+			"Initiated",
+		)
+
 	def test_the_write_does_not_change_the_journal_entry_modified_time(self):
 		journal_entry = self._journal_entry()
 		before = frappe.db.get_value("Journal Entry", journal_entry, "modified")

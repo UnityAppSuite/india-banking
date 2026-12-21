@@ -252,25 +252,28 @@ class CustomPaymentOrder(PaymentOrder):
 			if d.reference_doctype == "Journal Entry" and d.reference_name
 		}
 
-		for journal_entry in journal_entries:
+		# Sorted so two orders sharing Journal Entries take their row locks in the
+		# same order and cannot deadlock each other.
+		for journal_entry in sorted(journal_entries):
 			if cancel:
-				# Another order may have taken the link since; only clear our own.
-				if (
-					frappe.db.get_value("Journal Entry", journal_entry, "payment_order")
-					!= self.name
-				):
-					continue
-				value = None
+				# One statement: clear the link only while it still names this order.
+				# A separate read then write would let another order submit in
+				# between and have its link wiped.
+				frappe.db.set_value(
+					"Journal Entry",
+					{"name": journal_entry, "payment_order": self.name},
+					"payment_order",
+					None,
+					update_modified=False,
+				)
 			else:
-				value = self.name
-
-			frappe.db.set_value(
-				"Journal Entry",
-				journal_entry,
-				"payment_order",
-				value,
-				update_modified=False,
-			)
+				frappe.db.set_value(
+					"Journal Entry",
+					journal_entry,
+					"payment_order",
+					self.name,
+					update_modified=False,
+				)
 
 
 @frappe.whitelist()
