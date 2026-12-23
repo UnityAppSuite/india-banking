@@ -42,7 +42,18 @@ class CustomPaymentOrder(PaymentOrder):
 						frappe.throw(title=_("Invalid Amount"), msg=_(message))
 
 	def validate(self):
+		self.set_journal_entry_on_references()
 		self.validate_summary()
+
+	def set_journal_entry_on_references(self):
+		# The Connections panels on both sides read this field, so every order lists
+		# all of its Journal Entries and every Journal Entry lists all of its orders.
+		for reference in self.references:
+			reference.journal_entry = (
+				reference.reference_name
+				if reference.reference_doctype == "Journal Entry"
+				else None
+			)
 
 	def validate_summary(self):
 		if not self.summary:
@@ -239,6 +250,19 @@ class CustomPaymentOrder(PaymentOrder):
 					ref_field,
 					status,
 				)
+
+
+def get_dashboard_data(data):
+	"""Connections: count the Journal Entries named in this order's references.
+
+	One Journal Entry can be split across several orders, so a single field on the
+	Journal Entry cannot name them all. The order's own rows can.
+	"""
+	data["internal_links"] = {
+		**(data.get("internal_links") or {}),
+		"Journal Entry": ["references", "journal_entry"],
+	}
+	return data
 
 
 @frappe.whitelist()

@@ -8,6 +8,23 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import get_url_to_form
 
 
+def get_dashboard_data(data):
+	"""Connections: every Payment Order whose references name this Journal Entry.
+
+	Frappe resolves the journal_entry filter to the Payment Order Reference child
+	table, so a split Journal Entry lists each of its orders, cancelled ones included.
+	"""
+	data["non_standard_fieldnames"] = {
+		**(data.get("non_standard_fieldnames") or {}),
+		"Payment Order": "journal_entry",
+	}
+	data["transactions"] = [
+		*(data.get("transactions") or []),
+		{"label": _("Payment"), "items": ["Payment Order"]},
+	]
+	return data
+
+
 @frappe.whitelist()
 def make_payment_order(source_name, target_doc=None, args=None):
 	from frappe.model.mapper import get_mapped_doc
