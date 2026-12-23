@@ -110,6 +110,7 @@ def delete_custom_fields():
 			"credit_period",
 			"overdue_from_credit_period",
 			"journal_entry_account",
+			"journal_entry",
 			"bank",
 			"bank_account_no",
 			"branch_code",

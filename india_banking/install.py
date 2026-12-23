@@ -436,6 +436,18 @@ def create_payment_order_custom_fields():
 				"insert_after": "payment_entry",
 			},
 			{
+				# reference_name also holds Payment Entry and Payment Request names, so
+				# the Connections panels read this field, set only on Journal Entry rows.
+				"label": "Journal Entry",
+				"fieldname": "journal_entry",
+				"fieldtype": "Link",
+				"options": "Journal Entry",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+				"insert_after": "journal_entry_account",
+			},
+			{
 				"label": "Bank",
 				"fieldname": "bank",
 				"fieldtype": "Data",

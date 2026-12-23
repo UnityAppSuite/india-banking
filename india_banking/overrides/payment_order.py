@@ -42,7 +42,18 @@ class CustomPaymentOrder(PaymentOrder):
 						frappe.throw(title=_("Invalid Amount"), msg=_(message))
 
 	def validate(self):
+		self.set_journal_entry_on_references()
 		self.validate_summary()
+
+	def set_journal_entry_on_references(self):
+		# The Connections panels on both sides read this field, so every order lists
+		# all of its Journal Entries and every Journal Entry lists all of its orders.
+		for reference in self.references:
+			reference.journal_entry = (
+				reference.reference_name
+				if reference.reference_doctype == "Journal Entry"
+				else None
+			)
 
 	def validate_summary(self):
 		if not self.summary:
@@ -240,40 +251,18 @@ class CustomPaymentOrder(PaymentOrder):
 					status,
 				)
 
-		if self.payment_order_type == "Journal Entry":
-			self.update_journal_entry_link(cancel)
 
-	def update_journal_entry_link(self, cancel=False):
-		# Journal Entry.payment_order is what lets the Journal Entry and this order
-		# show each other under Connections. Nothing else writes it.
-		journal_entries = {
-			d.reference_name
-			for d in self.references
-			if d.reference_doctype == "Journal Entry" and d.reference_name
-		}
+def get_dashboard_data(data):
+	"""Connections: count the Journal Entries named in this order's references.
 
-		# Sorted so two orders sharing Journal Entries take their row locks in the
-		# same order and cannot deadlock each other.
-		for journal_entry in sorted(journal_entries):
-			if cancel:
-				# One statement: clear the link only while it still names this order.
-				# A separate read then write would let another order submit in
-				# between and have its link wiped.
-				frappe.db.set_value(
-					"Journal Entry",
-					{"name": journal_entry, "payment_order": self.name},
-					"payment_order",
-					None,
-					update_modified=False,
-				)
-			else:
-				frappe.db.set_value(
-					"Journal Entry",
-					journal_entry,
-					"payment_order",
-					self.name,
-					update_modified=False,
-				)
+	One Journal Entry can be split across several orders, so a single field on the
+	Journal Entry cannot name them all. The order's own rows can.
+	"""
+	data["internal_links"] = {
+		**(data.get("internal_links") or {}),
+		"Journal Entry": ["references", "journal_entry"],
+	}
+	return data
 
 
 @frappe.whitelist()

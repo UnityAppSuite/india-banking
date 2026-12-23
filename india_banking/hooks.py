@@ -24,6 +24,11 @@ doctype_list_js = {
 	"Purchase Invoice": "public/js/purchase_invoice_list.js",
 }
 
+override_doctype_dashboards = {
+	"Payment Order": "india_banking.overrides.payment_order.get_dashboard_data",
+	"Journal Entry": "india_banking.overrides.journal_entry.get_dashboard_data",
+}
+
 override_doctype_class = {
 	"Payment Order": "india_banking.overrides.payment_order.CustomPaymentOrder",
 	# "Payment Request": "india_banking.overrides.payment_request.BankPaymentRequest",
