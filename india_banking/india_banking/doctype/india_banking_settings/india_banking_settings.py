@@ -24,20 +24,7 @@ class IndiaBankingSettings(Document):
 
 	def enable_payment_entry_reposting(self):
 		if self.update_posting_date_as_payment_date:
-			if not frappe.db.exists(
-				"Repost Allowed Types",
-				{
-					"parent": "Repost Accounting Ledger Settings",
-					"document_type": "Payment Entry",
-					"allowed": 1,
-				},
-			):
-				doc = frappe.get_single("Repost Accounting Ledger Settings")
-				doc.append(
-					"allowed_types",
-					{
-						"document_type": "Payment Entry",
-						"allowed": 1,
-					},
-				)
+			doc = frappe.get_single("Accounts Settings")
+			if "Payment Entry" not in [d.document_type for d in doc.repost_allowed_types]:
+				doc.append("repost_allowed_types", {"document_type": "Payment Entry"})
 				doc.save()

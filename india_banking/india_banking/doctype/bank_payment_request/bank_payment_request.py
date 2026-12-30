@@ -8,18 +8,20 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 from erpnext.accounts.doctype.payment_request import payment_request as PR
 from erpnext.accounts.doctype.payment_request.payment_request import (
 	PaymentRequest,
+	get_amount,
 	get_existing_payment_request_amount,
 )
-from erpnext.accounts.doctype.tax_withholding_category.tax_withholding_category import (
-	get_party_tax_withholding_details,
-)
-from erpnext.accounts.party import get_party_bank_account
+from erpnext.accounts.doctype.bank_account.bank_account import get_party_bank_account
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils.data import cstr, flt, today
 
+from india_banking.overrides.payment_request import calculate_pr_tds
+
 
 class BankPaymentRequest(PaymentRequest):
+	payment_reference = ()  # core reads this table; this doctype has none
+
 	def validate_subscription_details(self):
 		pass
 
@@ -32,7 +34,7 @@ class BankPaymentRequest(PaymentRequest):
 		):
 			if not self.net_total:
 				self.net_total = self.grand_total
-			tds_amount = self.calculate_pr_tds(self.net_total)
+			tds_amount = calculate_pr_tds(self, self.net_total)
 			self.taxes_deducted = tds_amount
 			self.grand_total = self.net_total - self.taxes_deducted
 		else:
@@ -55,31 +57,19 @@ class BankPaymentRequest(PaymentRequest):
 
 		self.valdidate_bank_for_wire_transfer()
 
-	def validate_payment_request_amount(self):
-		existing_payment_request_amount = flt(
-			get_existing_payment_request_amount(
-				self.reference_doctype, self.reference_name
-			)
+	def validate_payment_request_amount(self, ref_doc):
+		drafted = frappe.get_all(
+			"Payment Request",
+			{
+				"reference_doctype": self.reference_doctype,
+				"reference_name": self.reference_name,
+				"docstatus": 0,
+			},
+			[{"SUM": "grand_total", "as": "total"}],
 		)
-
-		docname = None
-		if frappe.flags.update_amount or not self.is_new():
-			docname = self.name
-
-		existing_payment_request_amount_drafted = flt(
-			get_existing_payment_request_amount(
-				self.reference_doctype,
-				self.reference_name,
-				submitted=False,
-				update=docname,
-			)
-		)
-
-		total_existing_payment_request_amount = (
-			existing_payment_request_amount + existing_payment_request_amount_drafted
-		)
-
-		ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
+		total_existing_payment_request_amount = flt(
+			get_existing_payment_request_amount(ref_doc)
+		) + flt(drafted[0].total)
 
 		if (
 			not hasattr(ref_doc, "order_type")
@@ -94,16 +84,6 @@ class BankPaymentRequest(PaymentRequest):
 					ref_amount = flt(ref_doc.grand_total)
 			else:
 				ref_amount = get_amount(ref_doc, self.payment_account)
-
-			frappe.log_error(
-				"existing_payment_request_amount_drafted",
-				existing_payment_request_amount_drafted,
-			)
-			frappe.log_error(
-				"existing_payment_request_amount", existing_payment_request_amount
-			)
-			frappe.log_error("ref_amount", ref_amount)
-			frappe.log_error("self.net_total", self.net_total)
 
 			if total_existing_payment_request_amount + flt(self.net_total) > ref_amount:
 				frappe.throw(
@@ -148,19 +128,6 @@ class BankPaymentRequest(PaymentRequest):
 
 		return payment_entry
 
-	def calculate_pr_tds(self, amount):
-		doc = self
-		doc.supplier = self.party
-		doc.company = self.company
-		doc.base_tax_withholding_net_total = amount
-		doc.tax_withholding_net_total = amount
-		doc.taxes = []
-		taxes = get_party_tax_withholding_details(doc, self.tax_withholding_category)
-		if taxes:
-			return taxes["tax_amount"]
-		else:
-			return 0
-
 	def valdidate_bank_for_wire_transfer(self):
 		if self.mode_of_payment == "Wire Transfer" and not self.bank_account:
 			frappe.throw(_("Bank Account is missing for Wire Transfer Payments"))
@@ -185,7 +152,7 @@ def validate_payment_request_status(**args):
 			"reference_name": args.get("ref_name"),
 			"docstatus": 1,
 		},
-		"sum(grand_total) as grand_total",
+		[{"SUM": "grand_total", "as": "grand_total"}],
 	)
 
 	if total_bank_payment_request_amount[0] and total_bank_payment_request_amount[

@@ -3,11 +3,14 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 )
 from erpnext.accounts.doctype.tax_withholding_category.tax_withholding_category import (
-	get_party_tax_withholding_details,
+	TaxWithholdingDetails,
 )
-from erpnext.accounts.party import get_party_bank_account
+from erpnext.accounts.doctype.tax_withholding_entry.tax_withholding_entry import (
+	PurchaseTaxWithholding,
+)
+from erpnext.accounts.doctype.bank_account.bank_account import get_party_bank_account
 from frappe import _
-from frappe.utils import get_url_to_form, getdate
+from frappe.utils import flt, get_url_to_form, getdate
 
 
 def validate(self, method=None):
@@ -22,9 +25,11 @@ def validate(self, method=None):
 	):
 		tds_amount = calculate_pr_tds(self, self.net_total)
 		self.taxes_deducted = tds_amount
-		self.grand_total = self.net_total - self.taxes_deducted
+		self.grand_total = flt(self.net_total - self.taxes_deducted, 2)
 	else:
 		self.grand_total = self.net_total or self.grand_total
+
+	match_payment_references(self)
 
 	if self.is_adhoc:
 		if self.is_new():
@@ -34,6 +39,17 @@ def validate(self, method=None):
 
 	if self.remarks:
 		self.remarks = self.remarks[:48]
+
+
+def match_payment_references(self):
+	rows = self.get("payment_reference") or []
+	total = sum(flt(row.amount) for row in rows)
+	if not total or flt(total, 2) == flt(self.grand_total, 2):
+		return
+
+	for row in rows:
+		row.amount = flt(row.amount * self.grand_total / total, 2)
+	rows[-1].amount = flt(rows[-1].amount + self.grand_total - sum(row.amount for row in rows), 2)
 
 
 def set_default_value(self):
@@ -165,17 +181,29 @@ def validate_bank_account(self):
 
 
 def calculate_pr_tds(self, amount):
-	doc = self
-	doc.supplier = self.party
-	doc.company = self.company
-	doc.base_tax_withholding_net_total = amount
-	doc.tax_withholding_net_total = amount
-	doc.taxes = []
-	taxes = get_party_tax_withholding_details(doc, self.tax_withholding_category)
-	if taxes:
-		return taxes["tax_amount"]
-	else:
+	"""TDS to hold back: thresholds as on Purchase Invoice, rate as on Payment Entry."""
+	category = TaxWithholdingDetails(
+		[self.tax_withholding_category],
+		frappe.db.get_value("Supplier", self.party, "tax_withholding_group"),
+		self.transaction_date or getdate(),
+		"Supplier",
+		self.party,
+		self.company,
+	).get()[self.tax_withholding_category]
+	category.taxable_amount = amount
+
+	purchase = frappe.new_doc("Purchase Invoice")
+	purchase.update({"supplier": self.party, "company": self.company})
+	# private erpnext method: v16 has no public threshold check
+	if not PurchaseTaxWithholding(purchase)._is_threshold_crossed_for_category(category):
 		return 0
+
+	# lower deduction certificate rate applies up to its unused limit
+	ldc_amount = min(amount, category.get("ldc_unutilized_amount", 0))
+	tds = (
+		ldc_amount * category.get("ldc_rate", 0) + (amount - ldc_amount) * category.tax_rate
+	) / 100
+	return flt(tds, 0 if category.round_off_tax_amount else 2)
 
 
 @frappe.whitelist()

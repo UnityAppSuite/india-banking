@@ -120,10 +120,14 @@ def make_payment_entries(docname):
 					"net_total",
 				)
 
-			pe.paid_amount = net_total
-			pe.received_amount = net_total
-			pe.apply_tax_withholding_amount = 1
-			pe.tax_withholding_category = row.tax_withholding_category
+			if flt(net_total, 2) > flt(row.amount, 2):
+				pe.paid_amount = net_total
+				pe.received_amount = net_total
+				pe.apply_tds = 1
+				pe.tax_withholding_category = row.tax_withholding_category
+				pe.tax_withholding_group = frappe.db.get_value(
+					"Supplier", pe.party, "tax_withholding_group"
+				)
 
 		for sr_name in summary_references:
 			reference = frappe.get_doc("Payment Order Reference", sr_name)
@@ -176,7 +180,7 @@ def make_payment_entries(docname):
 											),
 											"docstatus": 1,
 										},
-										"sum(allocated_amount)",
+										[{"SUM": "allocated_amount"}],
 									)
 									or 0
 								)
